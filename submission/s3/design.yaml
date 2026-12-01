@@ -1,0 +1,57 @@
+# CP5. Các giá trị tải, công suất online, độ trễ triển khai và giá GPU là giả định thiết kế.
+app:
+  name: "LogiX-VN — Phân loại ảnh kiện hàng"
+  one_line: "Camera tại trạm phân loại gửi một ảnh cho mỗi lượt quét; hệ thống trả nhãn gợi ý cho nhân viên điều phối."
+load:
+  peak_rps: 800
+  peak_to_avg: 4
+  slo_p95_ms: 200
+  assumption_why: "Giả định pilot có một trạm đạt 8 ảnh/s, mở rộng lên 100 trạm cùng đạt mức này trong 4 giờ cao điểm; 20 giờ còn lại đạt 80 request/s toàn hệ thống. Trung bình là 200 request/s. SLO 200 ms là mục tiêu để gợi ý nhãn vẫn tới trong lúc nhân viên xử lý lượt quét."
+tiers:
+  - name: gateway
+    kind: Deployment
+    bound: cpu
+    load_share: 1.0
+    per_replica_rps: 500
+    target_util: 0.65
+    replicas_peak: 3
+    replicas_min: 2
+    latency_s: 0.020
+    in_flight: 16
+    cold_start_s: 3
+    scale_signal: concurrency
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: inference
+    kind: Deployment
+    bound: gpu
+    load_share: 1.0
+    per_replica_rps: 400
+    target_util: 0.70
+    replicas_peak: 3
+    replicas_min: 2
+    latency_s: 0.050
+    in_flight: 40
+    cold_start_s: 15
+    scale_signal: queue_depth
+    gpu: {type: "NVIDIA Tesla T4", per_replica: 1, sharing: dedicated}
+evidence:
+  from_s1: {X_gpu_img_s: 24990.617897363565, T_cold_s: 0.3201731050003218}
+  from_s2: {queue_policy_p95_wait_s: 1, cpu_policy_p95_wait_s: 109}
+cost:
+  gpu_hour_usd: 0.50
+  gpu_hours_per_day_min: 48
+  gpu_hours_per_day_peak: 72
+  usd_per_1k_requests: 0.00150463
+failure_modes:
+  - what: "Các trạm cùng xả ảnh sau khi kết nối lại, làm hàng đợi inference tăng đột ngột."
+    detect: "Theo dõi độ sâu hàng đợi, tuổi tác vụ cũ nhất và lưu lượng theo từng trạm."
+    respond: "Tăng replica trong quota, giới hạn tốc độ theo trạm và chuyển lượt quét vượt thời hạn sang xử lý thủ công."
+  - what: "Camera gửi ảnh JPEG hỏng hoặc bản tin trùng sau khi retry."
+    detect: "Theo dõi lỗi giải mã và số lần lặp scan_id theo từng camera."
+    respond: "Từ chối ảnh hỏng và yêu cầu chụp lại; dùng scan_id để trả kết quả cũ cho bản tin lặp."
+  - what: "Phiên bản model mới bị CUDA OOM trong warm-up hoặc khi gom batch."
+    detect: "Cảnh báo theo lỗi CUDA OOM, số replica Ready và p95 inference."
+    respond: "Giữ pod lỗi ngoài Service, rollback model và giảm giới hạn batch trong lần triển khai lại."
+  - what: "Ống kính bẩn hoặc lệch vị trí làm nhãn dự đoán kém tin cậy ở một trạm."
+    detect: "Theo dõi tỷ lệ dự đoán có độ tin cậy thấp và số lượt bị sửa nhãn theo camera."
+    respond: "Chuyển lượt quét nghi ngờ sang xác nhận thủ công và yêu cầu kiểm tra camera."

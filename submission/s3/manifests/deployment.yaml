@@ -1,0 +1,30 @@
+# Ví dụ cho dịch vụ phân loại ảnh kiện hàng. Thay image bằng bản build của ứng dụng.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-inference
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: parcel-inference
+  template:
+    metadata:
+      labels:
+        app: parcel-inference
+    spec:
+      containers:
+        - name: inference
+          image: registry.example.invalid/lab17/parcel-inference:replace-me
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+          # Ứng dụng phải trả 503 đến khi tải model lên GPU và warm-up xong.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
